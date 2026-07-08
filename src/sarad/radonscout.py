@@ -3,8 +3,7 @@
 import socket
 from datetime import datetime, timedelta, timezone
 from time import sleep
-
-from overrides import overrides  # type: ignore
+from typing import override
 
 from sarad.global_helpers import sarad_family
 from sarad.instrument import Component, Measurand, Sensor
@@ -34,7 +33,7 @@ class RscInst(SaradInst):
         start_cycle()
     """
 
-    @overrides
+    @override
     def __init__(self, family=sarad_family(2)):
         super().__init__(family)
         self.__alarm_level = None
@@ -48,7 +47,7 @@ class RscInst(SaradInst):
 
     ## This method can be activated as soon as RTM 1688-2 and SRS support
     ## addressable SARAD protocol with RS-485
-    # @overrides
+    # @override
     # def _new_rs485_address(self, raw_cmd):
     #     """Check whether raw_cmd changed the RS-485 bus address of the instrument.
     #     If this is the case, self._route will be changed.
@@ -79,7 +78,7 @@ class RscInst(SaradInst):
     #                 self._route.rs485_address,
     #             )
 
-    @overrides
+    @override
     def _get_transparent_reply(self, raw_cmd, timeout=0.5, keep=True):
         """Returns the raw bytestring of the instruments reply"""
         result = b""
@@ -292,7 +291,7 @@ class RscInst(SaradInst):
                             measurand.name,
                         )
 
-    @overrides
+    @override
     def get_recent_value(self, component_id=None, sensor_id=None, measurand_id=None):
         super().get_recent_value(component_id, sensor_id, measurand_id)
         if self._last_fetch_time == datetime.fromtimestamp(0):
@@ -354,7 +353,7 @@ class RscInst(SaradInst):
                     }
         return {}
 
-    @overrides
+    @override
     def set_real_time_clock(self, utc_offset: float) -> bool:
         super().set_real_time_clock(utc_offset)
         ok_byte = self.family["ok_byte"]
@@ -376,7 +375,7 @@ class RscInst(SaradInst):
         logger().error("Setting the time on device %s failed.", self.device_id)
         return False
 
-    @overrides
+    @override
     def stop_cycle(self):
         """Stop a measurement cycle."""
         ok_byte = self.family["ok_byte"]
@@ -387,7 +386,7 @@ class RscInst(SaradInst):
         logger().error("stop_cycle() failed at device %s.", self.device_id)
         return False
 
-    @overrides
+    @override
     def start_cycle(self, cycle):
         """Start a measurement cycle.
 

@@ -5,6 +5,15 @@ Versions follow `Semantic Versioning <https://semver.org/>`_ (``<major>.<minor>.
 
 .. towncrier release notes start
 
+v1.0.28 (2026-07-08)
+--------------------
+
+Changes
+^^^^^^^
+
+- Use Python >= 3.12.
+- Use standard library typing instead of overrides for typing.override.
+
 v1.0.27 (2026-07-02)
 --------------------
 

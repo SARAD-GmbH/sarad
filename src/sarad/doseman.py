@@ -2,7 +2,7 @@
 Module for the communication with instruments of the DOSEman family.
 """
 
-from overrides import overrides  # type: ignore
+from typing import override
 
 from sarad.global_helpers import sarad_family
 from sarad.logger import logger
@@ -29,11 +29,11 @@ class DosemanInst(SaradInst):
 
     RET_INVALID = 1
 
-    @overrides
+    @override
     def __init__(self, family=sarad_family(1)):
         super().__init__(family)
 
-    @overrides
+    @override
     def get_description(self) -> bool:
         """Set instrument type, software version, and serial number."""
         id_cmd = self.family["get_id_cmd"]
@@ -69,7 +69,7 @@ class DosemanInst(SaradInst):
         logger().debug("Get description failed. Instrument replied = %s", reply)
         return False
 
-    @overrides
+    @override
     def get_message_payload(self, message: bytes, timeout=0.1) -> CheckedAnswerDict:
         """
         Send a message to the instrument and give back the payload of the reply.
@@ -129,7 +129,7 @@ class DosemanInst(SaradInst):
             "standard_frame": checked_answer["standard_frame"],
         }
 
-    @overrides
+    @override
     def stop_cycle(self):
         """
         Stop the measuring cycle.
@@ -143,7 +143,7 @@ class DosemanInst(SaradInst):
         logger().error("stop_cycle() failed at device %s.", self.device_id)
         return False
 
-    @overrides
+    @override
     def start_cycle(self, cycle):
         """
         Start a measuring cycle.

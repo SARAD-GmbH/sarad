@@ -2,10 +2,9 @@
 
 import re
 from datetime import date, datetime, timedelta, timezone
-from typing import Literal
+from typing import Literal, override
 
 from BitVector import BitVector  # type: ignore
-from overrides import overrides  # type: ignore
 
 from sarad.global_helpers import sarad_family
 from sarad.instrument import Component, Gps, Measurand, Sensor
@@ -34,7 +33,7 @@ class DacmInst(SaradInst):
         get_all_recent_values()
         get_recent_value(index)"""
 
-    @overrides
+    @override
     def __init__(self, family=sarad_family(5)):
         super().__init__(family)
         self._date_of_manufacture = None
@@ -109,7 +108,7 @@ class DacmInst(SaradInst):
                 self._sanitize_date(year, month, 1)
         return date(1971, 1, 1)
 
-    @overrides
+    @override
     def get_description(self) -> bool:
         """Get descriptive data about DACM instrument."""
         ok_byte = self.family["ok_byte"]
@@ -367,7 +366,7 @@ class DacmInst(SaradInst):
         logger().debug("Get info about cycle interval failed.")
         return False
 
-    @overrides
+    @override
     def set_real_time_clock(self, utc_offset: float) -> bool:
         super().set_real_time_clock(utc_offset)
         ok_byte = self.family["ok_byte"]
@@ -389,7 +388,7 @@ class DacmInst(SaradInst):
         logger().error("Setting the time on device %s failed.", self.device_id)
         return False
 
-    @overrides
+    @override
     def stop_cycle(self):
         """Stop the measuring cycle."""
         ok_byte = self.family["ok_byte"]
@@ -400,7 +399,7 @@ class DacmInst(SaradInst):
         logger().error("stop_cycle() failed at device %s.", self.device_id)
         return False
 
-    @overrides
+    @override
     def start_cycle(self, cycle=0):
         """Start a measuring cycle.
 
@@ -426,7 +425,7 @@ class DacmInst(SaradInst):
             logger().info("reply: %s", reply)
         return False
 
-    @overrides
+    @override
     def _new_rs485_address(self, raw_cmd):
         """Check whether raw_cmd changed the RS-485 bus address of the instrument.
         If this is the case, self._route will be changed.
@@ -467,7 +466,7 @@ class DacmInst(SaradInst):
                 list_of_outputs.append(output)
         return list_of_outputs
 
-    @overrides
+    @override
     def get_recent_value(self, component_id=None, sensor_id=None, measurand_id=None):
         """Get a dictionaries with recent measuring values from one sensor.
         component_id: one of the 34 sensor/actor modules of the DACM system
@@ -712,7 +711,7 @@ class Dacm32Inst(DacmInst):
         get_all_recent_values()
         get_recent_value(index)"""
 
-    @overrides
+    @override
     def __init__(self, family=sarad_family(6)):
         super().__init__(family)
         self._byte_order: Literal["little", "big"] = "little"
@@ -722,7 +721,7 @@ class Dacm32Inst(DacmInst):
         self._max_number_of_alerts = 0
         self._reserved = 0
 
-    @overrides
+    @override
     def get_description(self) -> bool:
         """Get descriptive data about DACM-32 instrument."""
         ok_byte = self.family["ok_byte"]
@@ -780,7 +779,7 @@ class Dacm32Inst(DacmInst):
                 return False
         return False
 
-    @overrides
+    @override
     @property
     def type_name(self) -> str:
         """Return the device type name."""

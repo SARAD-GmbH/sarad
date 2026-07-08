@@ -1,6 +1,6 @@
 """Module for the communication with instruments of the Network family."""
 
-from overrides import overrides  # type: ignore
+from typing import override
 
 from sarad.global_helpers import encode_instr_id, sarad_family
 from sarad.logger import logger
@@ -30,13 +30,13 @@ class NetworkInst(SaradInst):
     END_OF_CHANNEL_LIST = 0xD1
     CHANNEL_SELECTED = 0xD2
 
-    @overrides
+    @override
     def __init__(self, family=sarad_family(4)):
         super().__init__(family)
         self._date_of_manufacture = None
         self._date_of_update = None
 
-    @overrides
+    @override
     def _new_rs485_address(self, raw_cmd):
         """Check whether raw_cmd changed the RS-485 bus address of the instrument.
         If this is the case, self._route will be changed.

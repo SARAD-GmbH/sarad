@@ -9,7 +9,7 @@ import struct
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from time import sleep
+from time import perf_counter_ns, sleep
 from typing import Any, Dict, Generic, Iterator, List, Literal, TypeVar, Union
 
 from BitVector import BitVector  # type: ignore
@@ -96,7 +96,7 @@ class SaradInst(Generic[SI]):
         )
         self._socket = None
         self._family: FamilyDict = family
-        self.__ser = None
+        self._ser = None
         self.__components: Dict[int, Component] = {}
         self._type_id: int = 0
         self._software_version: int = 0
@@ -533,6 +533,9 @@ class SaradInst(Generic[SI]):
             logger().warning("SerialException in _get_control_bytes: %s", exception)
             logger().info("offset = %d, baudrate = %d", offset, serial.baudrate)
             return b""
+        except AttributeError as exception:
+            logger().warning("SerialException in _get_control_bytes: %s", exception)
+            return b""
         if not answer.startswith(start_byte):
             if answer == b"":
                 logger().debug(
@@ -547,6 +550,8 @@ class SaradInst(Generic[SI]):
                 answer,
                 start_byte,
             )
+            serial.reset_input_buffer()
+            serial.reset_output_buffer()
             self._valid_family = False
             return b""
         control_byte = answer[-2]
@@ -590,14 +595,14 @@ class SaradInst(Generic[SI]):
         """Close serial port to release the reserved instrument"""
         if self._socket is not None:
             self._destroy_socket()
-        logger().debug("Release serial interface %s", self.__ser)
-        self.__ser = self._close_serial(self.__ser, False)
+        logger().debug("Release serial interface %s", self._ser)
+        self._ser = self._close_serial(self._ser, False)
 
     def _get_be_frame(self, serial, keep):
         """Get one Rx B-E frame or one b-E frame resp."""
         first_bytes = self._get_control_bytes(serial)
         if first_bytes == b"":
-            self.__ser = self._close_serial(serial, keep)
+            self._ser = self._close_serial(serial, keep)
             return b""
         number_of_remaining_bytes = self._get_payload_length(first_bytes) + 3
         logger().debug(
@@ -634,7 +639,9 @@ class SaradInst(Generic[SI]):
                         self._route.port,
                         baudrate=baudrate,
                         bytesize=8,
-                        xonxoff=0,
+                        xonxoff=False,
+                        rtscts=False,
+                        dsrdtr=False,
                         parity=parity,
                         stopbits=STOPBITS_ONE,
                     )
@@ -658,13 +665,21 @@ class SaradInst(Generic[SI]):
         logger().debug("Serial ready @ %d baud", ser.baudrate)
         return ser
 
+    @staticmethod
+    def _precise_delay(delay) -> None:
+        """Blockiert hochpräzise für delay in Sekunden."""
+        ns_delay = delay * 1000000000
+        target = perf_counter_ns() + ns_delay
+        while perf_counter_ns() < target:
+            pass  # "Busy Waiting" für exaktes Timing
+
     def _try_baudrate(self, serial_params, keep_serial_open, timeout, raw_cmd):
         if keep_serial_open:
             try:
-                if self.__ser is None:
+                if self._ser is None:
                     ser = self._open_serial(serial_params)
                 else:
-                    ser = self.__ser
+                    ser = self._ser
                     ser.baudrate = serial_params["baudrate"]
                     ser.parity = serial_params["parity"]
                     if not ser.is_open:
@@ -675,35 +690,35 @@ class SaradInst(Generic[SI]):
                     logger().debug("Reuse stored serial interface")
             except Exception:
                 logger().warning("Something went wrong with reopening -> Re-initialize")
-                self.__ser = None
+                self._ser = None
                 return b""
         else:
             logger().debug("Open serial, don't keep.")
             ser = self._open_serial(serial_params)
-        try:
-            ser.timeout = timeout
-        except Exception as exception:
-            logger().error("Exception in _try_baudrate(): %s", exception)
-            return b""
-        logger().debug("Tx to %s: %s", ser.port, raw_cmd)
-        ser.inter_byte_timeout = timeout
         if raw_cmd:
-            sleep(self._family["tx_msg_delay"])
+            try:
+                ser.timeout = timeout
+            except Exception as exception:
+                logger().error("Exception in _try_baudrate(): %s", exception)
+                return b""
+            logger().debug("Tx to %s: %s", ser.port, raw_cmd)
+            ser.inter_byte_timeout = timeout
             for element in raw_cmd:
                 byte = (element).to_bytes(1, "big")
+                self._precise_delay(self._family["tx_byte_delay"])
                 try:
                     ser.write(byte)
                 except (OSError, PortNotOpenError, SerialException) as exception:
                     logger().error("Exception in ser.write():", exception)
                     if ser.is_open:
-                        self.__ser = self._close_serial(ser, False)
+                        self._ser = self._close_serial(ser, False)
                     return b""
-                sleep(self._family["tx_byte_delay"])
+            self._precise_delay(self._family["tx_byte_delay"])
             self._new_rs485_address(raw_cmd)
         logger().debug("Read one BE frame")
         be_frame = self._get_be_frame(ser, True)
         answer = bytearray(be_frame)
-        self.__ser = self._close_serial(ser, keep_serial_open)
+        self._ser = self._close_serial(ser, keep_serial_open)
         b_answer = bytes(answer)
         logger().debug("Rx from %s: %s", ser.port, b_answer)
         # self._new_rs485_address(raw_cmd)
@@ -752,6 +767,7 @@ class SaradInst(Generic[SI]):
                 return result
             self.release_instrument()
             self._serial_param_sets.rotate(-1)
+            logger().info("Wait 2 s, then try %s", self._serial_param_sets[0])
             sleep(2)  # Give the instrument time to reset its input buffer.
         return result
 

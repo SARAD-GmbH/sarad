@@ -2,6 +2,7 @@
 Module for the communication with instruments of the DOSEman family.
 """
 
+from datetime import datetime, timedelta, timezone
 from typing import override
 
 from sarad.global_helpers import sarad_family
@@ -100,6 +101,8 @@ class DosemanInst(SaradInst):
                 "is_valid": False,
                 "is_control": False,
                 "is_last_frame": True,
+                "cmd": b"",
+                "data": b"",
                 "payload": b"",
                 "number_of_bytes_in_payload": 0,
                 "raw": b"",
@@ -112,12 +115,14 @@ class DosemanInst(SaradInst):
             checked_message = self._check_message(message, False)
             # If this is a get-data command, we expect multiple B-E frames.
             multiframe = checked_message["payload"] in [b"\x60", b"\x61"]
+            if multiframe:
+                self._precise_delay(self._family["tx_msg_delay"])
         answer = self._get_transparent_reply(message, timeout=timeout, keep=True)
         checked_answer = self._check_message(answer, multiframe)
         logger().debug(checked_answer)
         if answer == message:
             logger().debug("Echo. Get next frame!")
-            answer = self._get_transparent_reply(b"", timeout=timeout, keep=True)
+            answer = self._get_be_frame(self._ser, True)
             checked_answer = self._check_message(answer, multiframe)
         return {
             "is_valid": checked_answer["is_valid"],
@@ -157,3 +162,24 @@ class DosemanInst(SaradInst):
         self._last_fetch_time = datetime.now(timezone.utc)
         return self.stop_cycle() and self._push_button()
         """
+
+    @override
+    def set_real_time_clock(self, utc_offset: float) -> bool:
+        super().set_real_time_clock(utc_offset)
+        ok_byte = self.family["ok_byte"]
+        date_time = datetime.now(timezone(timedelta(hours=self._utc_offset)))
+        instr_datetime = bytearray(
+            [
+                date_time.second,
+                date_time.minute,
+                date_time.hour,
+                date_time.day,
+                date_time.month,
+            ]
+        )
+        reply = self.get_reply([b"\x30", instr_datetime], timeout=self.ext_ser_timeout)
+        if reply and (reply[0] == ok_byte):
+            logger().debug("Time on device %s set.", self.device_id)
+            return True
+        logger().error("Setting the time on device %s failed.", self.device_id)
+        return False

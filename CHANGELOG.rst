@@ -5,6 +5,14 @@ Versions follow `Semantic Versioning <https://semver.org/>`_ (``<major>.<minor>.
 
 .. towncrier release notes start
 
+v1.1.0 (2026-12-01)
+--------------------
+
+Features
+^^^^^^^^
+
+- Access control for DACM-32 instruments.
+
 v1.0.28 (2026-07-08)
 --------------------
 

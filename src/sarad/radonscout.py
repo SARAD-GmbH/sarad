@@ -8,7 +8,7 @@ from typing import override
 from sarad.global_helpers import sarad_family
 from sarad.instrument import Component, Measurand, Sensor
 from sarad.logger import logger
-from sarad.sari import SaradInst
+from sarad.sari import AckMsg, SaradInst, Status
 
 
 class RscInst(SaradInst):
@@ -196,16 +196,18 @@ class RscInst(SaradInst):
             logger().error("Device %s doesn't reply.", self.device_id)
             return False
 
-    def _push_button(self):
+    def _push_button(self) -> AckMsg:
         reply = self.get_reply([b"\x12", b""], timeout=self._ser_timeout)
         ok_byte = self.family["ok_byte"]
-        if reply and (reply[0] == ok_byte):
-            logger().debug("Push button simulated at device %s.", self.device_id)
-            return True
+        if reply:
+            if reply[0] == ok_byte:
+                logger().debug("Push button simulated at device %s.", self.device_id)
+                return AckMsg(Status.OK)
+            return AckMsg(Status(reply[0] + 60))
         logger().error("Push button failed at device %s.", self.device_id)
-        return False
+        return AckMsg(Status.TIMEOUT)
 
-    def get_all_recent_values(self):
+    def get_all_recent_values(self) -> AckMsg:
         """Fill the component objects with recent readings."""
         logger().debug(
             "get_all_recent_values. Sample interval = %s. Last fetch at %s",
@@ -214,49 +216,55 @@ class RscInst(SaradInst):
         )
         ok_byte = self.family["ok_byte"]
         reply = self.get_reply([b"\x14", b""], timeout=self._ser_timeout)
-        success = True
-        if reply and (reply[0] == ok_byte):
-            try:
-                self._interval = timedelta(minutes=reply[1])
-                device_time_min = reply[2]
-                device_time_h = reply[3]
-                device_time_d = reply[4]
-                device_time_m = reply[5]
-                device_time_y = reply[6]
-                source = []  # measurand_source
-                source.append(round(self._bytes_to_float(reply[7:11]), 2))  # 0
-                source.append(reply[11])  # 1
-                source.append(round(self._bytes_to_float(reply[12:16]), 2))  # 2
-                source.append(reply[16])  # 3
-                source.append(round(self._bytes_to_float(reply[17:21]), 2))  # 4
-                source.append(round(self._bytes_to_float(reply[21:25]), 2))  # 5
-                source.append(round(self._bytes_to_float(reply[25:29]), 2))  # 6
-                source.append(
-                    int.from_bytes(reply[29:33], byteorder="big", signed=False)
-                )  # 7
-                source.append(self._get_battery_voltage())  # 8
-                device_time = datetime(
-                    device_time_y + 2000,
-                    device_time_m,
-                    device_time_d,
-                    device_time_h,
-                    device_time_min,
-                    tzinfo=timezone.utc,
-                )
-                self._fill_component_tree(source, device_time)
-                if self.utc_offset is None:
-                    self._last_fetch_time = datetime.now(timezone.utc)
-                else:
-                    self._last_fetch_time = device_time - timedelta(
-                        hours=self.utc_offset
+        if reply:
+            if reply[0] == ok_byte:
+                try:
+                    self._interval = timedelta(minutes=reply[1])
+                    device_time_min = reply[2]
+                    device_time_h = reply[3]
+                    device_time_d = reply[4]
+                    device_time_m = reply[5]
+                    device_time_y = reply[6]
+                    source = []  # measurand_source
+                    source.append(round(self._bytes_to_float(reply[7:11]), 2))  # 0
+                    source.append(reply[11])  # 1
+                    source.append(round(self._bytes_to_float(reply[12:16]), 2))  # 2
+                    source.append(reply[16])  # 3
+                    source.append(round(self._bytes_to_float(reply[17:21]), 2))  # 4
+                    source.append(round(self._bytes_to_float(reply[21:25]), 2))  # 5
+                    source.append(round(self._bytes_to_float(reply[25:29]), 2))  # 6
+                    source.append(
+                        int.from_bytes(reply[29:33], byteorder="big", signed=False)
+                    )  # 7
+                    source.append(self._get_battery_voltage())  # 8
+                    device_time = datetime(
+                        device_time_y + 2000,
+                        device_time_m,
+                        device_time_d,
+                        device_time_h,
+                        device_time_min,
+                        tzinfo=timezone.utc,
                     )
-            except (TypeError, ReferenceError, LookupError, ValueError) as exception:
-                logger().error("Error when parsing the payload: %s", exception)
-                success = False
-        else:
-            logger().error("Device %s doesn't reply.", self.device_id)
-            success = False
-        return success
+                    self._fill_component_tree(source, device_time)
+                    if self.utc_offset is None:
+                        self._last_fetch_time = datetime.now(timezone.utc)
+                    else:
+                        self._last_fetch_time = device_time - timedelta(
+                            hours=self.utc_offset
+                        )
+                    return AckMsg(Status.OK)
+                except (
+                    TypeError,
+                    ReferenceError,
+                    LookupError,
+                    ValueError,
+                ) as exception:
+                    logger().error("Error when parsing the payload: %s", exception)
+                    return AckMsg(Status.RS_INVALIDREPLY)
+            else:
+                return AckMsg(Status(reply[0] + 60))
+        logger().error("Device %s doesn't reply.", self.device_id)
+        return AckMsg(Status.TIMEOUT)
 
     def _fill_component_tree(self, source, device_time):
         for component_id, component in self.components.items():
@@ -292,12 +300,15 @@ class RscInst(SaradInst):
                         )
 
     @override
-    def get_recent_value(self, component_id=None, sensor_id=None, measurand_id=None):
+    def get_recent_value(
+        self, component_id=None, sensor_id=None, measurand_id=None
+    ) -> dict:
         super().get_recent_value(component_id, sensor_id, measurand_id)
         if self._last_fetch_time == datetime.fromtimestamp(0):
             logger().warning("The gathered values might be invalid.")
-            if not self.get_all_recent_values():
-                return {}
+            success: AckMsg = self.get_all_recent_values()
+            if success.status != Status.OK:
+                return {"status": success.status}
         else:
             in_recent_interval = bool(
                 measurand_id == 0
@@ -331,8 +342,9 @@ class RscInst(SaradInst):
                     timedelta(seconds=5),
                 )
             else:
-                if not self.get_all_recent_values():
-                    return {}
+                success = self.get_all_recent_values()
+                if success.status != Status.OK:
+                    return {"status": success.status}
         component = self.components.get(component_id)
         if component is not None:
             sensor = component.sensors.get(sensor_id)
@@ -340,6 +352,7 @@ class RscInst(SaradInst):
                 measurand = sensor.measurands.get(measurand_id)
                 if measurand is not None:
                     return {
+                        "status": Status.OK,
                         "component_name": component.name,
                         "sensor_name": sensor.name,
                         "measurand_name": measurand.name,
@@ -351,14 +364,14 @@ class RscInst(SaradInst):
                         "sample_interval": measurand.interval,
                         "gps": self._gps,
                     }
-        return {}
+        return {"status": Status.RS_NOMOREDATA}
 
     @override
-    def set_real_time_clock(self, utc_offset: float) -> bool:
+    def set_real_time_clock(self, utc_offset: float) -> AckMsg:
         super().set_real_time_clock(utc_offset)
         ok_byte = self.family["ok_byte"]
-        date_time = datetime.now(timezone(timedelta(hours=self._utc_offset)))
-        instr_datetime = bytearray(
+        date_time = datetime.now(timezone(timedelta(minutes=round(60 * utc_offset))))
+        instr_datetime = bytes(
             [
                 date_time.second,
                 date_time.minute,
@@ -369,25 +382,29 @@ class RscInst(SaradInst):
             ]
         )
         reply = self.get_reply([b"\x05", instr_datetime], timeout=self._ser_timeout)
-        if reply and (reply[0] == ok_byte):
-            logger().debug("Time on device %s set.", self.device_id)
-            return True
+        if reply:
+            if reply[0] == ok_byte:
+                logger().debug("Time on device %s set.", self.device_id)
+                return AckMsg(Status.OK)
+            return AckMsg(Status(reply[0] + 60))
         logger().error("Setting the time on device %s failed.", self.device_id)
-        return False
+        return AckMsg(Status.TIMEOUT)
 
     @override
-    def stop_cycle(self):
+    def stop_cycle(self) -> AckMsg:
         """Stop a measurement cycle."""
         ok_byte = self.family["ok_byte"]
         reply = self.get_reply([b"\x15", b""], timeout=self._ser_timeout)
-        if reply and (reply[0] == ok_byte):
-            logger().debug("Cycle stopped at device %s.", self.device_id)
-            return True
+        if reply:
+            if reply[0] == ok_byte:
+                logger().debug("Cycle stopped at device %s.", self.device_id)
+                return AckMsg(Status.OK)
+            return AckMsg(Status(reply[0] + 60))
         logger().error("stop_cycle() failed at device %s.", self.device_id)
-        return False
+        return AckMsg(Status.TIMEOUT)
 
     @override
-    def start_cycle(self, cycle):
+    def start_cycle(self, cycle) -> AckMsg:
         """Start a measurement cycle.
 
         Args:
@@ -399,13 +416,16 @@ class RscInst(SaradInst):
         for _component_id, component in self.components.items():
             for _sensor_id, sensor in component.sensors.items():
                 sensor.interval = self._interval
-        success = True
         for instr_type in self.family["types"]:
             if instr_type["type_id"] == self.type_id:
                 if "stop_cycle" in instr_type.get("allowed_methods", []):
-                    success = self.stop_cycle() and self._push_button()
-                break
-        return success
+                    if (
+                        self.stop_cycle().status == Status.OK
+                        and self._push_button().status == Status.OK
+                    ):
+                        return AckMsg(Status.OK)
+                    return AckMsg(Status.TIMEOUT)
+        return AckMsg(Status.RS_NOTALLOWED)
 
     def _get_config(self):
         """Get configuration from device."""

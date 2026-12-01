@@ -7,7 +7,7 @@ from typing import override
 
 from sarad.global_helpers import sarad_family
 from sarad.logger import logger
-from sarad.sari import SaradInst
+from sarad.sari import AckMsg, SaradInst, Status
 from sarad.typedef import CheckedAnswerDict
 
 
@@ -135,21 +135,23 @@ class DosemanInst(SaradInst):
         }
 
     @override
-    def stop_cycle(self):
+    def stop_cycle(self) -> AckMsg:
         """
         Stop the measuring cycle.
         """
 
         ok_byte = self.family["ok_byte"]
         reply = self.get_reply([b"\x33", b""], timeout=self.ext_ser_timeout)
-        if reply and (reply[0] == ok_byte):
-            logger().debug("Cycle stopped at device %s.", self.device_id)
-            return True
+        if reply:
+            if reply[0] == ok_byte:
+                logger().debug("Cycle stopped at device %s.", self.device_id)
+                return AckMsg(Status.OK)
+            return AckMsg(Status(reply[0] + 40))
         logger().error("stop_cycle() failed at device %s.", self.device_id)
-        return False
+        return AckMsg(Status.TIMEOUT)
 
     @override
-    def start_cycle(self, cycle):
+    def start_cycle(self, cycle) -> AckMsg:
         """
         Start a measuring cycle.
 
@@ -162,13 +164,14 @@ class DosemanInst(SaradInst):
         self._last_fetch_time = datetime.now(timezone.utc)
         return self.stop_cycle() and self._push_button()
         """
+        return AckMsg(Status.OK)
 
     @override
-    def set_real_time_clock(self, utc_offset: float) -> bool:
+    def set_real_time_clock(self, utc_offset: float) -> AckMsg:
         super().set_real_time_clock(utc_offset)
         ok_byte = self.family["ok_byte"]
-        date_time = datetime.now(timezone(timedelta(hours=self._utc_offset)))
-        instr_datetime = bytearray(
+        date_time = datetime.now(timezone(timedelta(minutes=round(60 * utc_offset))))
+        instr_datetime = bytes(
             [
                 date_time.second,
                 date_time.minute,
@@ -178,8 +181,10 @@ class DosemanInst(SaradInst):
             ]
         )
         reply = self.get_reply([b"\x30", instr_datetime], timeout=self.ext_ser_timeout)
-        if reply and (reply[0] == ok_byte):
-            logger().debug("Time on device %s set.", self.device_id)
-            return True
+        if reply:
+            if reply[0] == ok_byte:
+                logger().debug("Time on device %s set.", self.device_id)
+                return AckMsg(Status.OK)
+            return AckMsg(Status(reply[0] + 40))
         logger().error("Setting the time on device %s failed.", self.device_id)
-        return False
+        return AckMsg(Status.TIMEOUT)

@@ -9,7 +9,7 @@ from BitVector import BitVector  # type: ignore
 from sarad.global_helpers import sarad_family
 from sarad.instrument import Component, Gps, Measurand, Sensor
 from sarad.logger import logger
-from sarad.sari import SaradInst
+from sarad.sari import AccessLevel, AckMsg, SaradInst, Status
 
 
 class DacmInst(SaradInst):
@@ -367,10 +367,9 @@ class DacmInst(SaradInst):
         return False
 
     @override
-    def set_real_time_clock(self, utc_offset: float) -> bool:
-        super().set_real_time_clock(utc_offset)
+    def set_real_time_clock(self, utc_offset: float) -> AckMsg:
         ok_byte = self.family["ok_byte"]
-        date_time = datetime.now(timezone(timedelta(hours=self._utc_offset)))
+        date_time = datetime.now(timezone(timedelta(minutes=round(60 * utc_offset))))
         instr_datetime = bytearray(
             [
                 date_time.second,
@@ -381,26 +380,40 @@ class DacmInst(SaradInst):
             ]
         )
         instr_datetime.extend((date_time.year).to_bytes(2, byteorder=self._byte_order))
-        reply = self.get_reply([b"\x10", instr_datetime], timeout=self._ser_timeout)
-        if reply and (reply[0] == ok_byte):
-            logger().debug("Time on device %s set to UTC.", self.device_id)
-            return True
-        logger().error("Setting the time on device %s failed.", self.device_id)
-        return False
+        reply = self.get_reply(
+            [b"\x10", bytes(instr_datetime)], timeout=self._ser_timeout
+        )
+        if reply:
+            if reply[0] == ok_byte:
+                super().set_real_time_clock(utc_offset)
+                return AckMsg(Status.OK)
+            if reply[0] == Status.DACM_NOTALLOWED.value - 40:
+                logger().warning(
+                    "Setting the time on device %s not allowed.", self.device_id
+                )
+                return AckMsg(Status.DACM_NOTALLOWED, AccessLevel(reply[1]))
+            logger().error("Setting the time on device %s failed.", self.device_id)
+            return AckMsg(Status(reply[0] + 40))
+        logger().error("Setting the time on device %s timed out.", self.device_id)
+        return AckMsg(Status.TIMEOUT)
 
     @override
-    def stop_cycle(self):
+    def stop_cycle(self) -> AckMsg:
         """Stop the measuring cycle."""
         ok_byte = self.family["ok_byte"]
         reply = self.get_reply([b"\x16", b""], timeout=self._ser_timeout)
-        if reply and (reply[0] == ok_byte):
-            logger().debug("Cycle stopped at device %s.", self.device_id)
-            return True
+        if reply:
+            if reply[0] == ok_byte:
+                logger().debug("Cycle stopped at device %s.", self.device_id)
+                return AckMsg(Status.OK)
+            if reply[0] == Status.DACM_NOTALLOWED.value - 40:
+                return AckMsg(Status.DACM_NOTALLOWED, AccessLevel(reply[1]))
+            return AckMsg(Status(reply[0] + 40))
         logger().error("stop_cycle() failed at device %s.", self.device_id)
-        return False
+        return AckMsg(Status.TIMEOUT)
 
     @override
-    def start_cycle(self, cycle=0):
+    def start_cycle(self, cycle=0) -> AckMsg:
         """Start a measuring cycle.
 
         Args:
@@ -408,22 +421,30 @@ class DacmInst(SaradInst):
 
         """
         logger().debug("Trying to start measuring cycle %d", cycle)
-        self.stop_cycle()
-        self._cycle = cycle
-        self._interval = self._read_cycle_start(cycle)["cycle_interval"]
-        for _component_id, component in self.components.items():
-            for _sensor_id, sensor in component.sensors.items():
-                sensor.interval = self._interval
-        ok_byte = self.family["ok_byte"]
-        reply = self.get_reply([b"\x15", bytes([cycle])], timeout=self.ext_ser_timeout)
-        if reply and (reply[0] == ok_byte):
+        stop_status = self.stop_cycle().status
+        if stop_status == Status.OK:
             logger().debug("Cycle %s started at device %s.", cycle, self.device_id)
-            return True
-        logger().error("start_cycle() failed at device %s.", self.device_id)
-        if reply[0] == 11:
-            logger().error("DACM instrument replied with error code %s.", reply[1])
-            logger().info("reply: %s", reply)
-        return False
+            self._cycle = cycle
+            self._interval = self._read_cycle_start(cycle)["cycle_interval"]
+            for _component_id, component in self.components.items():
+                for _sensor_id, sensor in component.sensors.items():
+                    sensor.interval = self._interval
+            ok_byte = self.family["ok_byte"]
+            reply = self.get_reply(
+                [b"\x15", bytes([cycle])], timeout=self.ext_ser_timeout
+            )
+            if reply:
+                if reply[0] == ok_byte:
+                    logger().debug(
+                        "Cycle %s started at device %s.", cycle, self.device_id
+                    )
+                    return AckMsg(Status.OK)
+                if reply[0] == Status.DACM_NOTALLOWED.value - 40:
+                    return AckMsg(Status.DACM_NOTALLOWED, AccessLevel(reply[1]))
+                return AckMsg(Status(reply[0] + 40))
+            logger().error("start_cycle() failed at device %s.", self.device_id)
+            return AckMsg(Status.TIMEOUT)
+        return AckMsg(stop_status)
 
     @override
     def _new_rs485_address(self, raw_cmd):
@@ -467,7 +488,9 @@ class DacmInst(SaradInst):
         return list_of_outputs
 
     @override
-    def get_recent_value(self, component_id=None, sensor_id=None, measurand_id=None):
+    def get_recent_value(
+        self, component_id=None, sensor_id=None, measurand_id=None
+    ) -> dict:
         """Get a dictionaries with recent measuring values from one sensor.
         component_id: one of the 34 sensor/actor modules of the DACM system
         measurand_id:
@@ -477,10 +500,6 @@ class DacmInst(SaradInst):
         3 = maximum
         sensor_id: only for sensors delivering multiple measurands"""
         super().get_recent_value(component_id, sensor_id, measurand_id)
-        interval = self._interval
-        component = self.components[component_id]
-        sensor = component.sensors[sensor_id]
-        measurand = sensor.measurands[measurand_id]
         output = self._gather_recent_value(component_id, sensor_id, measurand_id)
         try:
             self.components[component_id].sensors[sensor_id].measurands[
@@ -516,45 +535,43 @@ class DacmInst(SaradInst):
                 exception,
                 output,
             )
-            return {}
+            return {
+                "status": output.get("status", Status.DACM_ERROR),
+                "access_level": output.get("access_level", AccessLevel.NONE),
+            }
         return output
 
-    def _gather_recent_value(self, component_id, sensor_id, measurand_id):
-        repeat_counter = 2
+    def _gather_recent_value(self, component_id, sensor_id, measurand_id) -> dict:
         reply = b"\x00"
-        while repeat_counter and (not reply[0]):
-            logger().debug(
-                "_gather_recent_value(%d, %d, %d), attempt %d",
+        reply = self.get_reply(
+            [
+                b"\x1a",
+                bytes([component_id]) + bytes([sensor_id]) + bytes([measurand_id]),
+            ],
+            timeout=self.ext_ser_timeout,
+        )
+        if not reply:
+            logger().error(
+                "The instrument doesn't reply request for (%d, %d, %d)",
                 component_id,
                 sensor_id,
                 measurand_id,
-                3 - repeat_counter,
             )
-            reply = self.get_reply(
-                [
-                    b"\x1a",
-                    bytes([component_id]) + bytes([sensor_id]) + bytes([measurand_id]),
-                ],
-                timeout=self.ext_ser_timeout,
-            )
-            logger().debug("reply: %s", reply)
-            if not reply:
-                logger().error(
-                    "The instrument doesn't reply request for (%d, %d, %d)",
-                    component_id,
-                    sensor_id,
-                    measurand_id,
-                )
-                return {}
-            repeat_counter = repeat_counter - 1
-        if reply[0]:
-            return self._parse_recent_value_bin(reply, measurand_id)
-        logger().error("Measurand not available.")
-        return {}
+            return {"status": Status.TIMEOUT}
+        if reply[0] == Status.DACM_NOTALLOWED.value - 40:
+            return {
+                "status": Status.DACM_NOTALLOWED,
+                "access_level": AccessLevel(reply[1]),
+            }
+        if not reply[0]:
+            logger().error("Measurand not available.")
+            return {"status": Status.DACM_NOMOREDATA}
+            # TODO Das könnte man anhand reply[1] noch weiter aufsplitten.
+        return self._parse_recent_value_bin(reply, measurand_id)
 
     def _parse_recent_value_bin(self, reply: bytes, measurand_id: int):
         measurand_names = {0: "recent", 1: "average", 2: "minimum", 3: "maximum"}
-        output = {}
+        output = {"status": Status.OK}
         output["component_name"] = reply[1:17].split(b"\x00")[0].decode("cp1252")
         output["measurand_name"] = measurand_names[measurand_id]
         output["sensor_name"] = reply[18:34].split(b"\x00")[0].decode("cp1252")

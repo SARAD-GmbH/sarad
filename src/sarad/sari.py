@@ -7,8 +7,9 @@ import os
 import socket
 import struct
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from enum import Enum
+from enum import Enum, unique
 from time import perf_counter_ns, sleep
 from typing import Any, Dict, Generic, Iterator, List, Literal, TypeVar, Union
 
@@ -26,6 +27,69 @@ from sarad.typedef import (CheckedAnswerDict, FamilyDict, FeatureDict,
 SI = TypeVar("SI", bound="SaradInst")
 
 
+@unique
+class Status(Enum):
+    """Possible status values gained from messages received from
+    instruments in reply to a command."""
+
+    OK: int = 0
+    DM_INVALID: int = 41
+    DM_NOCMD: int = 42
+    DM_ERROR: int = 43
+    DM_DEND: int = 44
+    DACM_ERROR: int = 51
+    DACM_BUSY: int = 52
+    DACM_WAITFORNEXTCYCLE: int = 60
+    DACM_FINISHED: int = 61
+    DACM_TRANSFERNOTSTARTED: int = 62
+    DACM_MOREDATANOTACCEPTED: int = 63
+    DACM_INVALIDCYCLEINDEX: int = 64
+    DACM_NOMOREDATA: int = 65
+    DACM_INVALIDSOFTWARE: int = 67
+    DACM_TRANSFERPACKAGELOST: int = 68
+    DACM_NOTALLOWED: int = 69
+    RS_NOMOREDATA: int = 71
+    RS_NOTALLOWED: int = 72
+    RS_INVALIDREPLY: int = 73
+    RS_INVALIDSOFTWARE: int = 82
+    TIMEOUT: int = 240
+
+
+@unique
+class AccessLevel(Enum):
+    """Access levels defined for DACM-32 devices."""
+
+    NONE = 0
+    USER = 1
+    ADMINISTRATOR = 2
+    SUPERVISOR = 3
+    MANUFACTURER = 4
+
+    def __str__(self):
+        longform = {
+            0: "None",
+            1: "User",
+            2: "Administrator",
+            3: "Supervisor",
+            4: "Manufacturer",
+        }
+        return longform[self.value]
+
+
+@dataclass
+class AckMsg:
+    """Class of objects representing the instrument's reply to a command.
+
+    Args:
+        status (Status): Status of the success of the operation
+        access_level (AccesLevel): Required access level
+                                    in the case of status=Status.NOT_ALLOWED
+    """
+
+    status: Status
+    access_level: AccessLevel = AccessLevel.NONE
+
+
 class SaradInst(Generic[SI]):
     """Basic class for the serial communication protocol of SARAD instruments
 
@@ -41,12 +105,14 @@ class SaradInst(Generic[SI]):
         components: Dictionary of sensor or actor components
     """
 
+    @unique
     class Lock(Enum):
         """Setting of the device. Lock the hardware button."""
 
         UNLOCKED: int = 1
         LOCKED: int = 2
 
+    @unique
     class RadonMode(Enum):
         """Setting of the device. Displayed radon values based on
         short living progeny only (fast)
@@ -55,18 +121,21 @@ class SaradInst(Generic[SI]):
         SLOW: int = 1
         FAST: int = 2
 
+    @unique
     class PumpMode(Enum):
         """Setting of the devices having a pump."""
 
         CONTINUOUS: int = 1
         INTERVAL: int = 2
 
+    @unique
     class Units(Enum):
         """Setting of the device. Unit system used for display."""
 
         SI: int = 1
         US: int = 2
 
+    @unique
     class Signal(Enum):
         """Setting of the device. When shall it give an audible signal?"""
 
@@ -75,6 +144,7 @@ class SaradInst(Generic[SI]):
         SNIFFER_PO216: int = 3
         PO216_PO218: int = 4
 
+    @unique
     class ChamberSize(Enum):
         """Setting the chamber size (Radon Scout PMT only)."""
 
@@ -782,7 +852,8 @@ class SaradInst(Generic[SI]):
             raw_cmd (bytes): Command message to be analyzed.
         """
 
-    def start_cycle(self, cycle: int) -> None:
+    def start_cycle(self, cycle: int) -> AckMsg:
+        # pylint: disable=unused-argument
         """Start measurement cycle.  Place holder for subclasses.
 
         Args:
@@ -790,10 +861,10 @@ class SaradInst(Generic[SI]):
                          For Radon Scout instruments 'cycle' is the interval in seconds.
         """
 
-    def stop_cycle(self) -> None:
+    def stop_cycle(self) -> AckMsg:
         """Stop measurement cycle.  Place holder for subclasses."""
 
-    def set_real_time_clock(self, utc_offset: float) -> bool:
+    def set_real_time_clock(self, utc_offset: float) -> AckMsg:
         # pylint: disable=unused-argument
         """Set RTC of instrument according to utc_offset.  Place holder for subclasses."""
         if (utc_offset < -12) or (utc_offset > 14):
@@ -804,7 +875,9 @@ class SaradInst(Generic[SI]):
             self._utc_offset = utc_offset
         logger().info("Set RTC of %s with %s h UTC offset", self._id, self._utc_offset)
 
-    def get_recent_value(self, component_id=None, sensor_id=None, measurand_id=None):
+    def get_recent_value(
+        self, component_id=None, sensor_id=None, measurand_id=None
+    ) -> dict:
         """Fill component objects with recent measuring values.
         This function provides a compatible API to the DACM interface."""
         logger().debug(
